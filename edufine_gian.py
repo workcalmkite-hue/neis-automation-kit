@@ -347,7 +347,8 @@ def submit(h, timeout=90):
             E.log("  알림: %s" % txt[:90])
             if "수신자를 지정하지 않으면 내부결재로 처리" in txt and "내부결재" not in done:
                 done.add("내부결재"); Q.press(m); break
-            if "원문공개 문서는 바로 국민에게 공개" in txt and "원문공개" not in done:
+            if ("원문공개 문서는 바로 국민에게 공개" in txt or "공개 문서는 국민에게 즉시 공개" in txt) and "원문공개" not in done:
+                # 2026-11-30 문구가 «주의! 공개 문서는 국민에게 즉시 공개됩니다 … 계속 진행하시겠습니까?» 로 바뀜
                 done.add("원문공개"); Q.press(m); break
             if "정상적으로 처리되었습니다" in txt:
                 Q.press(m)
