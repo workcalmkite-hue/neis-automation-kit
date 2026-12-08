@@ -7,6 +7,8 @@
   python 바로가기_엔진.py edufine open              문서등록대장
   python 바로가기_엔진.py edufine cnrs              공람대기
   python 바로가기_엔진.py edufine warm [--launch]   미리 데워 두기
+  python 바로가기_엔진.py edufine kw                문서등록대장 제목 키워드 알림 — 떠 있는 위젯 크롬의 세션으로만 센다
+                                                    (크롬을 띄우지도, 로그인하지도, 화면을 옮기지도 않는다) → KW … 줄
   python 바로가기_엔진.py neis|edufine close        그 크롬 닫기
 
   출력은 STEP <하는 일> / READY / FAIL <이유> 줄 — 위젯이 이 줄만 읽는다.
@@ -489,6 +491,51 @@ def edufine_cmd(cmd, launch_ok):
         print("READY", flush=True)
 
 
+def keywords():
+    import 키워드알림 as K
+    try:
+        kws = json.loads(teacher_config.CONFIG_FILE.read_text(encoding="utf-8")).get("alert_keywords")
+    except Exception:
+        kws = None
+    if kws is None:
+        kws = K.DEFAULT_KEYWORDS
+    return K.clean_keywords(",".join(kws))[0]
+
+
+def kw_cmd():
+    """문서등록대장 제목 키워드 알림. 위젯이 5분마다 부른다.
+    위젯 크롬이 떠 있고 로그인돼 있을 때만 센다 — 페이지 안에서 fetch 로 읽기만 해서 선생님이 보고 있는 화면은 그대로다.
+    줄: KWOK <건수> + KW id|등록일|보낸 곳|키워드|마감|제목  /  KWSKIP <이유>(숫자는 그대로 둔다)  /  KWFAIL <이유>"""
+    import 키워드알림 as K
+    kws = keywords()
+    if not kws:
+        print("KWSKIP 키워드 없음\nREADY", flush=True)
+        return
+    if not alive(SITES["edufine"]["port"]):
+        print("KWSKIP 에듀파인 크롬이 안 떠 있음\nREADY", flush=True)
+        return
+    from playwright.sync_api import sync_playwright
+    E, urls = edufine_urls()
+    with sync_playwright() as p:
+        browser = connect_sync(p, SITES["edufine"]["port"])
+        ctx = browser.contexts[0]
+        page = pick_page(ctx, "edufine")
+        if page is None or not edufine_session_ok(page, urls):
+            print("KWSKIP 로그인돼 있지 않음\nREADY", flush=True)
+            return
+        try:
+            rows = K.search(page, urls["open"], kws, BASE / "widget_kw_due.json")
+        except Exception as e:
+            print("KWFAIL " + (str(e).splitlines() or ["?"])[0][:80], flush=True)
+            print("READY", flush=True)
+            return
+    print("KWOK %d" % len(rows), flush=True)
+    for r in rows:
+        print("KW %s|%s|%s|%s|%s|%s" % (r["id"], r["date"][:10], r["from"].replace("|", "/"), r["kw"].replace("|", "/"), r["due"],
+                                        " ".join(r["title"].split())), flush=True)
+    print("READY", flush=True)
+
+
 def close_cmd(site):
     port = SITES[site]["port"]
     if not alive(port):
@@ -505,10 +552,12 @@ def main():
     site = sys.argv[1] if len(sys.argv) > 1 else "neis"
     cmd = sys.argv[2] if len(sys.argv) > 2 else "open"
     launch_ok = "--launch" in sys.argv
-    watchdog(900 if cmd != "warm" else 300)     # 손 로그인 기다리기(최대 10분)까지 감안
+    watchdog(300 if cmd in ("warm", "kw") else 900)     # 손 로그인 기다리기(최대 10분)까지 감안
     try:
         if cmd == "close":
             close_cmd(site)
+        elif cmd == "kw":
+            kw_cmd()
         elif site == "neis":
             asyncio.run(neis_cmd(cmd, launch_ok))
         else:

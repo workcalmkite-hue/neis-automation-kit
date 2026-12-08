@@ -44,6 +44,16 @@ Start-Process explorer.exe -ArgumentList "<키트 폴더 전체 경로>\widget\o
 - «미리 열어두기»를 켰을 때만: 위젯이 띄운 크롬이 작업표시줄에 **최소화된 채로** 있다 — 이게 «데워진 상태»다. 닫아도 1분 안에 다시 띄워 데운다
 - 출결·복무·품의 자동화와 **크롬 프로필이 다르다** (`chrome_profile_widget_*`). 그래서 자동화가 «프로필 사용 중»으로 막히지 않는다
 
+## 키워드 알림 (문서등록대장)
+
+[문서등록대장] 바로 옆에 **«AI 1 · 연수 2»** — 제목에 그 낱말이 든 공문 중 아직 안 본 것의 수(주황, 없으면 회색 0).
+- 위젯 크롬이 에듀파인에 **로그인돼 있는 동안** 5분마다 최근 7일 문서등록대장을 제목으로 찾는다(엔진 `edufine kw`). 크롬을 띄우지도·로그인하지도·화면을 옮기지도 않는다 — 페이지 안에서 fetch 로 읽기만. 못 셌으면 «AI ·»
+- 누르면 목록 창: NEW 딱지 + 굵은 제목 / 회색 줄 «받은 날 · 마감 D-n(3일 안이면 빨강) · 보낸 곳», 새 것 먼저 8건까지. **[다 봤어요] [문서등록대장 열기] [닫기]**
+- 빼는 것: 참관·수업공개·공개수업·수업나눔·공개의 날 / 구독·이용료·사용료·지출·구입·구매·대금·납품·견적·계약·정산·품의 / 마감 지난 것(제목 «11월 3일까지» → 없으면 본문 «신청 기간»). 마감을 못 찾은 것은 남긴다. «연수»는 신청·모집 공문만(결과·명단·대상자 알림·학부모·만족도·내부결재 뺌)
+- 오른쪽 클릭 **«알림 키워드 바꾸기…»** — 쉼표로 최대 3개, 두 글자 이상. `teacher_config.json` 의 `alert_keywords`(없으면 기본 `AI, 연수`, 빈 목록이면 끔)
+- 처음 보는 키워드는 어제까지 것을 본 것으로 친다. 본 것: `widget_state.json` 의 `kw_seen` · 마감 캐시 `widget_kw_due.json`
+- AI(LLM)는 부르지 않는다 — 낱말 규칙만
+
 ## 안 될 때
 
 - `%LOCALAPPDATA%\neis-automation\widget.log` 에 무슨 명령이 얼마 걸려 어떻게 끝났는지 한 줄씩 남는다
@@ -57,7 +67,8 @@ Start-Process explorer.exe -ArgumentList "<키트 폴더 전체 경로>\widget\o
 | 파일 | 하는 일 |
 |---|---|
 | `바로가기위젯.pyw` | 단추 여섯 (tkinter). [복무]는 입력 창 → `main_bokmu.py` 상신. 위젯이 뜰 때·5분마다 엔진 `warm` 을 부른다. [검수]는 `edufine_inspect.py`(조회 → 확인 → `--go`) |
-| `바로가기_엔진.py` | `neis open\|warm` · `edufine main\|open\|cnrs\|warm` · `close`. 로그인은 키트의 `neis_session.login()` · `edufine_common.login()` 그대로 |
+| `키워드알림.py` | 키워드 알림의 검색·거르기·마감일 읽기 (엔진 `edufine kw` 가 쓴다) |
+| `바로가기_엔진.py` | `neis open\|warm` · `edufine main\|open\|cnrs\|warm\|kw` · `close`. 로그인은 키트의 `neis_session.login()` · `edufine_common.login()` 그대로 |
 | `open_widget.cmd` | 클로드 앱에서 위젯을 띄울 때 `explorer.exe` 로 여는 파일 — 클로드 앱 전용 보관함을 피한다 |
 | `바로가기_설정창.pyw` | 마우스로 쓰는 설정 창 (클로드 없이 설치 · 위젯 오른쪽 클릭 «인증서 설정») |
 | `바로가기_설정.py` | 검은 창판 설정 + `save_settings()`(저장)·`make_shortcuts()`(바로가기 두 개). 설정 창도 이걸 쓴다 |

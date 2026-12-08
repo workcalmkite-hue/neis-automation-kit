@@ -11,6 +11,9 @@
   오른쪽 클릭: 인증서 설정 · 미리 열어두기 켜고 끄기 · 크롬 창 닫기 · 위젯 끄기.  끌어서 옮길 수 있다.
   위젯이 안 보이면 바탕화면 바로가기를 한 번 더 누른다 — 떠 있던 위젯이 앞으로 나온다 (멈춰 있었으면 새로 뜬다).
   2초마다 «숨었나·화면 밖인가·맨 위가 풀렸나»를 보고 되돌린다 (모니터·프로젝터를 빼거나 해상도가 바뀐 경우).
+  키워드 알림: [문서등록대장] 옆 «AI 2 · 연수 1» — 위젯 크롬이 에듀파인에 로그인돼 있는 동안 5분마다 최근 7일 문서등록대장
+  제목을 찾아 새로 들어온 건수를 보여 준다(엔진 `edufine kw`). 누르면 목록 창. 키워드는 오른쪽 클릭 «알림 키워드 바꾸기…»
+  (teacher_config.json 의 alert_keywords, 기본 AI·연수). 본 것은 widget_state.json 의 kw_seen.
 
 안 될 때: %LOCALAPPDATA%\\neis-automation\\widget.log 에 무슨 명령이 얼마 걸려 어떻게 끝났는지 한 줄씩 남는다.
 """
@@ -52,6 +55,8 @@ BOKMU_TYPES = ["조퇴", "외출", "지각", "병조퇴", "병외출", "병지�
 MUTEX = "neis-edufine-widget"
 SHOW_EVENT, ACK_EVENT = "neis-edufine-widget-show", "neis-edufine-widget-shown"   # 바로가기를 또 누르면 «앞으로 나와» / «나왔어»
 GUARD_EVERY = 5                 # tick(0.4초) 다섯 번마다 = 2초마다 «보이나·화면 안인가·맨 위인가» 확인
+DEFAULT_KEYWORDS = ["AI", "연수"]
+KW_NEW, KW_NONE = "#d9480f", "#b5a593"     # 새 공문 있음(주황) / 없음(회색)
 
 
 def load_state():
@@ -273,7 +278,8 @@ class Widget:
         sw = self.root.winfo_screenwidth()
         self.root.geometry("+%d+%d" % (st.get("x", sw - 470), st.get("y", 12)))
         self.prewarm = st.get("prewarm", False)   # 기본 끔 — 누르기 전에 창이 뜨면 «안 누른 문서등록대장이 켜진다»로 보인다 (2026-10-23)
-        self.locks = {"neis": threading.Lock(), "edufine": threading.Lock(), "inspect": threading.Lock()}
+        self.locks = {"neis": threading.Lock(), "edufine": threading.Lock(), "inspect": threading.Lock(),
+                      "kw": threading.Lock()}     # 키워드 알림은 에듀파인 잠금을 안 잡는다 — 단추를 막지 않게
         self.busy = None
         self.note = ("", INK)
         self.dragging = False
@@ -295,6 +301,14 @@ class Widget:
             b.bind("<Enter>", lambda e, w=b: w.configure(bg="#f3e9da"))
             b.bind("<Leave>", lambda e, w=b: w.configure(bg=BG))
             self.buttons[text] = b
+        # 키워드 알림 «AI 2 · 연수 1» — [문서등록대장] 바로 옆
+        self.kw_rows, self.kw_labels, self.kw_ok, self.kw_counted = [], {}, False, set()
+        self.kw_seen = set(st.get("kw_seen", []))
+        self.kw_based = set(st.get("kw_based", []))
+        self.kwbox = tk.Frame(fr, bg=BG)
+        self.kwbox.pack(side="left", fill="y", after=self.buttons["문서등록대장"])
+        self.kwbox.bind("<Button-3>", self.menu)
+        self.kw_build()
         self.status = tk.Label(fr, text="", bg=BG, fg="#8a7a68", font=("Malgun Gothic", 9), padx=6)
         self.spacer = tk.Label(fr, text=" ", bg=BG, font=("Malgun Gothic", 12), padx=4)   # 왼쪽 ⋮ 와 같은 폭 → 좌우 대칭
         self.spacer.pack(side="left", fill="y")
@@ -310,6 +324,8 @@ class Widget:
         self.prewarm_var = tk.BooleanVar(value=self.prewarm)
         self.m.add_checkbutton(label="미리 열어두기 (빠른 클릭)", variable=self.prewarm_var, command=self.toggle_prewarm)
         self.m.add_command(label="지금 미리 열어두기", command=lambda: self.warm_all(True))
+        self.m.add_separator()
+        self.m.add_command(label="알림 키워드 바꾸기…", command=self.kw_edit)
         self.m.add_separator()
         self.m.add_command(label="위젯용 크롬 창 닫기", command=self.close_chrome)
         self.m.add_command(label="위젯 끄기", command=self.root.destroy)
@@ -394,10 +410,10 @@ class Widget:
         self.root.after(400, self.tick)
 
     # ── 엔진 부르기 ──
-    def run(self, site, cmd, extra=(), what=None, on_step=None):
+    def run(self, site, cmd, extra=(), what=None, on_step=None, out=None):
         t0 = time.time()
         seen, last = [], ""
-        with self.locks[site]:
+        with self.locks["kw" if cmd == "kw" else site]:
             p = subprocess.Popen([str(PY), "-X", "utf8", str(ENGINE), site, cmd, *extra], stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
                                  env=ENV, cwd=str(HERE), creationflags=NO_WINDOW)
@@ -413,6 +429,8 @@ class Widget:
                 elif line.startswith(("READY", "FAIL", "CLOSED")):
                     last = line
             p.wait()
+        if out is not None:
+            out.extend(seen)
         log(what or "%s %s" % (site, cmd), seen, t0)
         return last
 
@@ -437,6 +455,8 @@ class Widget:
                 self.busy = None
             if last.startswith("READY"):
                 self.root.after(0, self.say, "짠! 열렸어요", "#2f7d4f")
+                if site == "edufine" and time.time() - getattr(self, "kw_at", 0) > 120:
+                    threading.Thread(target=self.kw_check, daemon=True).start()   # 방금 로그인했으면 바로 숫자를 채운다
             else:
                 self.root.after(0, self.say, "앗, 실패: " + (last[5:] or "알 수 없는 오류"), "#c0392b", 10000)
         threading.Thread(target=fn, daemon=True).start()
@@ -662,12 +682,14 @@ class Widget:
         self.run(site, "warm", ["--launch"] if launch else [], what="warm %s%s" % (site, " --launch" if launch else ""))
 
     def warm_all(self, launch):
-        for site in ("neis", "edufine"):
-            threading.Thread(target=self.warm, args=(site, launch), daemon=True).start()
+        threading.Thread(target=self.warm, args=("neis", launch), daemon=True).start()
+        threading.Thread(target=lambda: (self.warm("edufine", launch), self.kw_check()), daemon=True).start()
 
     def loop_warm(self):
         if self.prewarm and not self.busy:
             self.warm_all(False)
+        elif not self.busy:
+            threading.Thread(target=self.kw_check, daemon=True).start()   # 미리 열어두기를 꺼 놨어도 위젯 크롬이 떠 있으면 센다
         self.root.after(WARM_EVERY, self.loop_warm)
 
     def loop_relaunch(self):
@@ -684,6 +706,200 @@ class Widget:
         self.say("미리 열어둘게요" if self.prewarm else "미리 안 열어요")
         if self.prewarm:
             self.warm_all(True)
+
+    # ── 키워드 알림 (문서등록대장 제목) ──
+    def keywords(self):
+        kws = cfg().get("alert_keywords")
+        return DEFAULT_KEYWORDS[:] if kws is None else [k for k in kws if isinstance(k, str) and len(k) >= 2][:3]
+
+    def kw_build(self):
+        """키워드마다 작은 글자 하나. 아직 한 번도 못 셌으면 «AI ·» (에듀파인이 열려 있어야 센다)."""
+        for w in self.kwbox.winfo_children():
+            w.destroy()
+        self.kw_labels = {}
+        for kw in self.keywords():
+            lb = tk.Label(self.kwbox, text=kw + " ·", bg=BG, fg=KW_NONE, font=("Malgun Gothic", 9, "bold"), padx=3, pady=6, cursor="hand2")
+            lb.pack(side="left")
+            lb.bind("<Button-1>", lambda e, k=kw: self.kw_click(k))
+            lb.bind("<Button-3>", self.menu)
+            lb.bind("<Enter>", lambda e, w=lb: w.configure(bg="#f3e9da"))
+            lb.bind("<Leave>", lambda e, w=lb: w.configure(bg=BG))
+            self.kw_labels[kw] = lb
+        self.kw_paint()
+
+    def kw_new(self, kw):
+        return [r for r in self.kw_rows if r["kw"] == kw and r["id"] not in self.kw_seen]
+
+    def kw_paint(self):
+        for kw, lb in self.kw_labels.items():
+            if not self.kw_ok or kw not in self.kw_counted:     # 아직 못 센 키워드 (방금 더한 것 포함)
+                lb.configure(text=kw + " ·", fg=KW_NONE)
+                continue
+            n = len(self.kw_new(kw))
+            lb.configure(text="%s %d" % (kw, n), fg=KW_NEW if n else KW_NONE)
+
+    def kw_check(self):
+        """엔진 `edufine kw` — 위젯 크롬이 떠 있고 로그인돼 있을 때만 센다(띄우지도·로그인하지도 않는다)."""
+        if not configured() or not self.keywords() or not port_alive(PORTS["edufine"]):
+            return
+        if self.locks["edufine"].locked() or self.locks["kw"].locked():
+            return                                   # 단추를 눌러 여는 중이거나 이미 세는 중 — 다음 차례에
+        out, kws = [], self.keywords()
+        self.run("edufine", "kw", what="kw", out=out)
+        if not any(ln.startswith("KWOK") for ln in out):
+            return                                   # KWSKIP·KWFAIL — 숫자는 그대로 둔다
+        rows = []
+        for ln in out:
+            if ln.startswith("KW "):
+                f = ln[3:].split("|", 5)
+                if len(f) == 6:
+                    rows.append(dict(zip(("id", "date", "from", "kw", "due", "title"), f)))
+        self.kw_at = time.time()
+        try:
+            self.root.after(0, self.kw_apply, rows, kws)
+        except Exception:
+            pass                                     # 세는 동안 위젯을 껐다
+
+    def kw_apply(self, rows, kws=None):
+        today = datetime.now().strftime("%Y-%m-%d")
+        kws = kws or self.keywords()
+        for kw in kws:
+            if kw not in self.kw_based:              # 처음 보는 키워드 — 어제까지 것은 본 것으로 치고 오늘 것만 새로
+                self.kw_seen |= {r["id"] for r in rows if r["kw"] == kw and r["date"] < today}
+                self.kw_based.add(kw)
+        self.kw_rows, self.kw_ok, self.kw_counted = rows, True, set(kws)
+        self.kw_save()
+        self.kw_paint()
+
+    def kw_save(self):
+        live = {r["id"] for r in self.kw_rows}
+        keep = [i for i in self.kw_seen if i in live] + [i for i in self.kw_seen if i not in live]
+        self.kw_seen = set(keep[:1000])
+        save_state(kw_seen=sorted(self.kw_seen), kw_based=sorted(self.kw_based))
+
+    def kw_click(self, kw):
+        if self.busy:
+            return
+        rows = [r for r in self.kw_rows if r["kw"] == kw]
+        if not self.kw_ok or kw not in self.kw_counted:
+            self.say("에듀파인을 한 번 열면 5분마다 세요", INK, 5000)
+            return
+        if not rows:
+            self.click("edufine", "open", "문서등록대장")
+            return
+        self.kw_list(kw, rows)
+
+    def kw_list(self, kw, rows):
+        """목록 창 — 한 건 = NEW 딱지 + 굵은 제목 / 회색 «받은 날 · 마감 D-n · 보낸 곳». 새 것 먼저."""
+        from datetime import date
+        old = getattr(self, "kw_tip", None)
+        if old is not None and old.winfo_exists():
+            old.destroy()
+        new_ids = {r["id"] for r in self.kw_new(kw)}
+        rows = sorted(rows, key=lambda r: r["date"], reverse=True)
+        rows = sorted(rows, key=lambda r: r["id"] not in new_ids)
+        shown = rows[:8]                             # 화면 밖으로 안 넘치게 8건까지 — 나머지는 «외 N건»
+        tip = tk.Toplevel(self.root)
+        self.kw_tip = tip
+        tip.overrideredirect(True)
+        tip.attributes("-topmost", True)
+        fr = tk.Frame(tip, bg=BG, highlightbackground=LINE, highlightthickness=2)
+        fr.pack()
+        head = "«%s» 들어간 공문 — 새 것 %d건 (최근 7일, 모두 %d건)" % (kw, len(new_ids), len(rows))
+        tk.Label(fr, text=head, font=("Malgun Gothic", 9, "bold"), bg=BG, fg=INK, padx=12, pady=8).pack(anchor="w")
+        today = date.today()
+        for i, r in enumerate(shown):
+            if i:
+                tk.Frame(fr, bg=LINE, height=1).pack(fill="x", padx=12)
+            box = tk.Frame(fr, bg=BG, padx=12, pady=5)
+            box.pack(fill="x")
+            top = tk.Frame(box, bg=BG)
+            top.pack(fill="x")
+            if r["id"] in new_ids:
+                tk.Label(top, text="NEW", bg=KW_NEW, fg="white", font=("Malgun Gothic", 7, "bold"), padx=3).pack(side="left", anchor="n", padx=(0, 6), pady=2)
+            tk.Label(top, text=r["title"], bg=BG, fg=INK, font=("Malgun Gothic", 10, "bold"), wraplength=440, justify="left").pack(side="left", anchor="w")
+            sub = tk.Frame(box, bg=BG)
+            sub.pack(fill="x")
+            g = {"bg": BG, "fg": "#8a7a68", "font": ("Malgun Gothic", 8)}
+            tk.Label(sub, text="%s 받음" % r["date"][5:].replace("-", "/"), **g).pack(side="left")
+            if r["due"]:
+                try:
+                    left = (date.fromisoformat(r["due"]) - today).days
+                    d = "마감 %s (%s)" % (r["due"][5:].replace("-", "/"), "오늘" if left == 0 else "D-%d" % left)
+                    tk.Label(sub, text=" · ", **g).pack(side="left")
+                    tk.Label(sub, text=d, bg=BG, fg="#c0392b" if left <= 3 else "#8a7a68",
+                             font=("Malgun Gothic", 8, "bold" if left <= 3 else "normal")).pack(side="left")
+                except ValueError:
+                    pass
+            if r["from"]:
+                tk.Label(sub, text=" · " + r["from"][:30], **g).pack(side="left")
+        if len(rows) > len(shown):
+            tk.Label(fr, text="… 외 %d건은 문서등록대장에서" % (len(rows) - len(shown)), bg=BG, fg="#8a7a68",
+                     font=("Malgun Gothic", 8), padx=12).pack(anchor="w")
+        row = tk.Frame(fr, bg=BG)
+        row.pack(pady=(8, 10))
+
+        def seen_all():
+            self.kw_seen |= {r["id"] for r in rows}
+            self.kw_save()
+            self.kw_paint()
+            tip.destroy()
+
+        def open_list():
+            tip.destroy()
+            self.click("edufine", "open", "문서등록대장")
+        tk.Button(row, text="다 봤어요", font=("Malgun Gothic", 9, "bold"), bg=KW_NEW, fg="white", relief="flat", padx=10,
+                  command=seen_all).pack(side="left", padx=4)
+        tk.Button(row, text="문서등록대장 열기", font=("Malgun Gothic", 9), relief="flat", padx=10, command=open_list).pack(side="left", padx=4)
+        tk.Button(row, text="닫기", font=("Malgun Gothic", 9), relief="flat", padx=10, command=tip.destroy).pack(side="left", padx=4)
+        self.place_tip(tip)
+        tip.after(30, lambda: tip.winfo_exists() and self.place_tip(tip))
+
+    def kw_edit(self):
+        """알림 키워드 바꾸기 — 쉼표로 여러 개(최대 3개), 한 글자는 안 된다(에듀파인 화면도 1자 검색은 막는다). 비우면 알림 끔."""
+        tip, fr = self.popup("문서등록대장 제목에 이 낱말이 들어간 공문이 오면 알려 드려요.\n"
+                             "쉼표로 여러 개 (최대 3개, 두 글자 이상). 다 지우면 알림을 꺼요.")
+        var = tk.StringVar(value=", ".join(self.keywords()))
+        ent = tk.Entry(fr, textvariable=var, font=("Malgun Gothic", 10), width=30)
+        ent.pack(padx=12, pady=(0, 6))
+        ent.focus_set()
+        msg = tk.Label(fr, text="", bg=BG, fg="#c0392b", font=("Malgun Gothic", 8))
+        msg.pack()
+        row = tk.Frame(fr, bg=BG)
+        row.pack(pady=(4, 10))
+
+        def save():
+            kws, bad = [], []
+            for k in var.get().replace("，", ",").split(","):
+                k = " ".join(k.split())
+                if k and k not in kws:
+                    (kws if len(k) >= 2 and "|" not in k else bad).append(k)
+            if bad:
+                msg.configure(text="두 글자 이상만 돼요 (| 는 못 써요): " + ", ".join(bad))
+                return
+            if len(kws) > 3:
+                msg.configure(text="최대 3개까지예요")
+                return
+            try:
+                c = json.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {}
+                c["alert_keywords"] = kws
+                BASE.mkdir(parents=True, exist_ok=True)
+                tmp = CONFIG.with_suffix(".json.tmp")
+                tmp.write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
+                os.replace(tmp, CONFIG)
+            except Exception as e:
+                msg.configure(text="저장 못 했어요: %s" % e)
+                return
+            tip.destroy()
+            self.kw_rows = [r for r in self.kw_rows if r["kw"] in kws]
+            self.kw_build()
+            self.say("키워드: " + (", ".join(kws) if kws else "끔"), "#2f7d4f")
+            threading.Thread(target=self.kw_check, daemon=True).start()
+        ent.bind("<Return>", lambda e: save())
+        tk.Button(row, text="저장", font=("Malgun Gothic", 9, "bold"), bg="#2f7d4f", fg="white", relief="flat", padx=10,
+                  command=save).pack(side="left", padx=4)
+        tk.Button(row, text="닫기", font=("Malgun Gothic", 9), relief="flat", padx=10, command=tip.destroy).pack(side="left", padx=4)
+        self.place_tip(tip)
 
     # ── 설정·닫기 ──
     def open_setup(self):
