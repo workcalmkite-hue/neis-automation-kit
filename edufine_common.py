@@ -516,8 +516,18 @@ def wait_modal(page, text, timeout_ms):
 
 
 def set_date(page, suffix, yyyymmdd):
+    # 메뉴를 연 «뒤에» 공지사항이 늦게 뜬다 (2026-12-08 실측: «학교회계 수입관리 기능개선 안내»가 검사검수요청목록 위에 떠서
+    # 날짜칸 클릭이 30초 시간초과로 멈췄다). 그래서 누르기 전에 공지를 치우고, 그 사이 또 뜨면 한 번 더 치우고 다시 누른다
     el = page.locator('input[id$="%s"]' % suffix)
-    el.click()
+    for i in range(3):
+        close_modals(page)
+        try:
+            el.click(timeout=8000)
+            break
+        except Exception:
+            if i == 2:
+                raise
+            page.wait_for_timeout(1000)
     el.press("Control+a")
     el.type(yyyymmdd, delay=35)
     el.press("Tab")
