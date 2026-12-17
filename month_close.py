@@ -166,11 +166,13 @@ async def day_close(page, y, m, commit):
 # ──────────────────────────────────────────────────────────────
 # 2) 월마감 — 반별월출결마감관리 → 그 달 행 클릭 → 마감
 # ──────────────────────────────────────────────────────────────
+# 월마감 표의 행: [학기, 월, 마감, 검증 여부]. 2026-12-17 확인 때 나이스가 «검증 여부» 칸을 더해 4칸이 됐다
+# (전에는 3칸 고정으로 걸러 «N월 줄이 없습니다» 로 멈췄다). 앞 세 칸만 쓴다.
 GRID = """() => {
   const o=[];
   document.querySelectorAll('.cl-grid-row').forEach(r=>{
     const k=Array.from(r.children).map(d=>(d.innerText||'').trim());
-    if(k.length===3){const b=r.getBoundingClientRect(); o.push({k, x:Math.round(b.x), y:Math.round(b.y), h:Math.round(b.height)});}
+    if(k.length>=3){const b=r.getBoundingClientRect(); o.push({k, x:Math.round(b.x), y:Math.round(b.y), h:Math.round(b.height)});}
   });
   return o;
 }"""
@@ -206,7 +208,7 @@ async def month_buttons(page):
 
 async def click_month_row(page, sem, mm):
     await page.evaluate("""([s,mm]) => { const r=[...document.querySelectorAll('.cl-grid-row')].find(r=>{
-        const k=Array.from(r.children).map(d=>(d.innerText||'').trim()); return k.length===3&&k[0]===s&&k[1]===mm;});
+        const k=Array.from(r.children).map(d=>(d.innerText||'').trim()); return k.length>=3&&k[0]===s&&k[1]===mm;});
         if(r) r.scrollIntoView({block:'center'}); }""", [sem, mm])
     await page.wait_for_timeout(800)
     row = next((r for r in await page.evaluate(GRID) if r["k"][0] == sem and r["k"][1] == mm), None)
